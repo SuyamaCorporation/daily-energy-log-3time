@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>1日3時刻エネルギーログ</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  input[type="range"]:focus { outline: 2px solid #3b82f6; outline-offset: 2px; }
+  .slot-card { transition: box-shadow 0.15s; }
+  .slot-card:focus-within { box-shadow: 0 0 0 2px #3b82f6; }
+</style>
+</head>
+<body class="bg-slate-50 min-h-screen text-slate-800">
+<div class="max-w-5xl mx-auto p-4 sm:p-6">
+  <header class="mb-6">
+    <h1 class="text-2xl sm:text-3xl font-bold text-slate-900">1日3時刻エネルギーログ</h1>
+    <p class="text-sm text-slate-600 mt-1">朝/昼/夜にエネルギー・集中・気分を 0-10 で記録し、推移と曜日・時間帯の傾向を可視化します。</p>
+  </header>
+
+  <section class="bg-white rounded-lg shadow p-4 sm:p-6 mb-4">
+    <div class="flex flex-wrap items-center gap-3 mb-4">
+      <label for="dateInput" class="text-sm font-medium text-slate-700">日付:</label>
+      <input type="date" id="dateInput" class="border border-slate-300 rounded px-3 py-2 text-sm" aria-label="記録日">
+      <button id="todayBtn" class="px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded text-sm font-medium">今日</button>
+    </div>
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4" id="slotsContainer"></div>
+    <div class="mt-4 flex flex-wrap gap-2">
+      <button id="saveBtn" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-sm font-medium" aria-label="保存">保存</button>
+      <button id="clearDay" class="px-4 py-2 bg-red-100 hover:bg-red-200 text-red-700 rounded text-sm font-medium" aria-label="この日を削除">この日を削除</button>
+      <span id="saveMsg" class="ml-2 text-sm text-slate-600 self-center" aria-live="polite"></span>
+    </div>
+  </section>
+
+  <section class="bg-white rounded-lg shadow p-4 sm:p-6 mb-4">
+    <div class="flex items-center justify-between mb-3">
+      <h2 class="text-lg font-bold">推移グラフ</h2>
+      <div class="flex gap-2">
+        <button data-range="7" class="range-btn px-3 py-1 bg-blue-600 text-white rounded text-xs">7日</button>
+        <button data-range="30" class="range-btn px-3 py-1 bg-slate-200 text-slate-700 rounded text-xs">30日</button>
+      </div>
+    </div>
+    <svg id="lineChart" width="100%" height="220" viewBox="0 0 600 220" role="img" aria-label="エネルギー・集中・気分の推移"></svg>
+    <div class="mt-2 flex gap-4 text-xs text-slate-600">
+      <span><span class="inline-block w-3 h-3 align-middle mr-1" style="background:#3b82f6"></span>エネルギー</span>
+      <span><span class="inline-block w-3 h-3 align-middle mr-1" style="background:#10b981"></span>集中</span>
+      <span><span class="inline-block w-3 h-3 align-middle mr-1" style="background:#f59e0b"></span>気分</span>
+    </div>
+  </section>
+
+  <section class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+    <div class="bg-white rounded-lg shadow p-4 sm:p-6">
+      <h2 class="text-lg font-bold mb-3">曜日別平均</h2>
+      <svg id="weekdayChart" width="100%" height="180" viewBox="0 0 400 180" role="img" aria-label="曜日別平均棒グラフ"></svg>
+    </div>
+    <div class="bg-white rounded-lg shadow p-4 sm:p-6">
+      <h2 class="text-lg font-bold mb-3">時間帯傾向（朝/昼/夜平均）</h2>
+      <svg id="slotChart" width="100%" height="180" viewBox="0 0 400 180" role="img" aria-label="時間帯別平均棒グラフ"></svg>
+    </div>
+  </section>
+
+  <section class="bg-white rounded-lg shadow p-4 sm:p-6 mb-4">
+    <h2 class="text-lg font-bold mb-3">傾向コメント</h2>
+    <ul id="insights" class="text-sm text-slate-700 space-y-1 list-disc list-inside"></ul>
+  </section>
+
+  <footer class="text-xs text-slate-500 mt-6">localStorage に自動保存されます。記録は朝/昼/夜の 3 時刻スロット単位です。</footer>
+</div>
+
+<script>
+const STORAGE_KEY = 'daily-energy-log-3time-v1';
+const SLOTS = [
+  { key: 'morning', label: '朝', icon: '🌅', color: '#fbbf24' },
+  { key: 'noon', label: '昼', icon: '☀️', color: '#f97316' },
+  { key: 'night', label: '夜', icon: '🌙', color: '#6366f1' },
+];
+const METRICS = [
+  { key: 'energy', label: 'エネルギー', color: '#3b82f6' },
+  { key: 'focus', label: '集中', color: '#10b981' },
+  { key: 'mood', label: '気分', color: '#f59e0b' },
+];
+let currentDate = '';
+let currentRange = 7;
+
+function todayStr() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function loadAll() {
+  try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'); }
+  catch { return {}; }
+}
+function saveAll(d) { localStorage.setItem(STORAGE_KEY, JSON.stringify(d)); }
+
+function getDay(date) {
+  const all = loadAll();
+  if (!all[date]) {
+    all[date] = {};
+    SLOTS.forEach((s) => { all[date][s.key] = { energy: 5, focus: 5, mood: 5 }; });
+  }
+  return all[date];
+}
+
+function renderSlots() {
+  const day = getDay(currentDate);
+  const c = document.getElementById('slotsContainer');
+  c.innerHTML = '';
+  SLOTS.forEach((s) => {
+    const v = day[s.key];
+    const card = document.createElement('div');
+    card.className = 'slot-card border border-slate-200 rounded-lg p-4';
+    card.innerHTML = `
+      <div class="text-lg font-bold mb-3" style="color:${s.color}">${s.icon} ${s.label}</div>
+      ${METRICS.map((m) => `
+        <div class="mb-3">
+          <label for="${s.key}-${m.key}" class="flex justify-between text-xs text-slate-600 mb-1">
+            <span>${m.label}</span>
+            <span class="font-mono font-bold" data-val="${s.key}-${m.key}">${v[m.key]}</span>
+          </label>
+          <input type="range" id="${s.key}-${m.key}" min="0" max="10" step="1" value="${v[m.key]}" class="w-full" data-slot="${s.key}" data-metric="${m.key}" aria-label="${s.label} ${m.label}">
+        </div>
+      `).join('')}
+    `;
+    c.appendChild(card);
+  });
+  c.querySelectorAll('input[type="range"]').forEach((inp) => {
+    inp.addEventListener('input', (e) => {
+      const slot = e.target.dataset.slot;
+      const metric = e.target.dataset.metric;
+      const all = loadAll();
+      if (!all[currentDate]) all[currentDate] = {};
+      if (!all[currentDate][slot]) all[currentDate][slot] = { energy: 5, focus: 5, mood: 5 };
+      all[currentDate][slot][metric] = +e.target.value;
+      saveAll(all);
+      document.querySelector(`[data-val="${slot}-${metric}"]`).textContent = e.target.value;
+      refreshCharts();
+    });
+  });
+}
+
+function setDate(d) {
+  currentDate = d;
+  document.getElementById('dateInput').value = d;
+  renderSlots();
+}
+
+function getRangeData(days) {
+  const all = loadAll();
+  const arr = [];
+  const today = new Date(currentDate + 'T00:00:00');
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(today);
+    d.setDate(d.getDate() - i);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const dayData = all[key];
+    let avg = null;
+    if (dayData) {
+      const vals = { energy: [], focus: [], mood: [] };
+      SLOTS.forEach((s) => {
+        if (dayData[s.key]) {
+          vals.energy.push(dayData[s.key].energy);
+          vals.focus.push(dayData[s.key].focus);
+          vals.mood.push(dayData[s.key].mood);
+        }
+      });
+      if (vals.energy.length) {
+        avg = {
+          energy: vals.energy.reduce((a, b) => a + b, 0) / vals.energy.length,
+          focus: vals.focus.reduce((a, b) => a + b, 0) / vals.focus.length,
+          mood: vals.mood.reduce((a, b) => a + b, 0) / vals.mood.length,
+        };
+      }
+    }
+    arr.push({ date: key, weekday: d.getDay(), avg });
+  }
+  return arr;
+}
+
+function renderLineChart() {
+  const data = getRangeData(currentRange);
+  const svg = document.getElementById('lineChart');
+  const w = 600, h = 220, pad = 30;
+  let html = '';
+  for (let i = 0; i <= 5; i++) {
+    const y = pad + (h - pad * 2) * (i / 5);
+    const val = 10 - i * 2;
+    html += `<line x1="${pad}" y1="${y}" x2="${w - pad}" y2="${y}" stroke="#e2e8f0"/>`;
+    html += `<text x="4" y="${y + 4}" font-size="10" fill="#94a3b8">${val}</text>`;
+  }
+  const n = data.length;
+  METRICS.forEach((m) => {
+    const pts = [];
+    data.forEach((d, i) => {
+      if (d.avg) {
+        const x = pad + (w - pad * 2) * (n === 1 ? 0.5 : i / (n - 1));
+        const y = pad + (h - pad * 2) * (1 - d.avg[m.key] / 10);
+        pts.push([x, y]);
+      }
+    });
+    if (pts.length > 1) {
+      html += `<polyline points="${pts.map((p) => p.join(',')).join(' ')}" fill="none" stroke="${m.color}" stroke-width="2"/>`;
+    }
+    pts.forEach((p) => {
+      html += `<circle cx="${p[0]}" cy="${p[1]}" r="3" fill="${m.color}"/>`;
+    });
+  });
+  data.forEach((d, i) => {
+    if (i % Math.ceil(n / 7) === 0 || i === n - 1) {
+      const x = pad + (w - pad * 2) * (n === 1 ? 0.5 : i / (n - 1));
+      const dt = d.date.slice(5);
+      html += `<text x="${x}" y="${h - 8}" font-size="9" fill="#64748b" text-anchor="middle">${dt}</text>`;
+    }
+  });
+  svg.innerHTML = html;
+}
+
+function renderWeekdayChart() {
+  const all = loadAll();
+  const days = ['月', '火', '水', '木', '金', '土', '日'];
+  const totals = days.map(() => ({ energy: [], focus: [], mood: [] }));
+  Object.entries(all).forEach(([date, dayData]) => {
+    const d = new Date(date + 'T00:00:00');
+    const idx = (d.getDay() + 6) % 7;
+    SLOTS.forEach((s) => {
+      if (dayData[s.key]) {
+        totals[idx].energy.push(dayData[s.key].energy);
+        totals[idx].focus.push(dayData[s.key].focus);
+        totals[idx].mood.push(dayData[s.key].mood);
+      }
+    });
+  });
+  const w = 400, h = 180, pad = 24;
+  let html = '';
+  for (let i = 0; i <= 5; i++) {
+    const y = pad + (h - pad * 2) * (i / 5);
+    html += `<line x1="${pad}" y1="${y}" x2="${w - pad}" y2="${y}" stroke="#e2e8f0"/>`;
+  }
+  const cellW = (w - pad * 2) / 7;
+  const barW = cellW / 4;
+  days.forEach((label, i) => {
+    const xBase = pad + cellW * i;
+    METRICS.forEach((m, mi) => {
+      const vals = totals[i][m.key];
+      const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
+      const barH = (h - pad * 2) * (avg / 10);
+      const x = xBase + cellW * 0.1 + barW * mi;
+      const y = h - pad - barH;
+      html += `<rect x="${x}" y="${y}" width="${barW * 0.9}" height="${barH}" fill="${m.color}"><title>${label} ${m.label}: ${avg.toFixed(1)}</title></rect>`;
+    });
+    html += `<text x="${xBase + cellW / 2}" y="${h - 8}" font-size="10" fill="#64748b" text-anchor="middle">${label}</text>`;
+  });
+  document.getElementById('weekdayChart').innerHTML = html;
+}
+
+function renderSlotChart() {
+  const all = loadAll();
+  const totals = SLOTS.map(() => ({ energy: [], focus: [], mood: [] }));
+  Object.values(all).forEach((dayData) => {
+    SLOTS.forEach((s, idx) => {
+      if (dayData[s.key]) {
+        totals[idx].energy.push(dayData[s.key].energy);
+        totals[idx].focus.push(dayData[s.key].focus);
+        totals[idx].mood.push(dayData[s.key].mood);
+      }
+    });
+  });
+  const w = 400, h = 180, pad = 24;
+  let html = '';
+  for (let i = 0; i <= 5; i++) {
+    const y = pad + (h - pad * 2) * (i / 5);
+    html += `<line x1="${pad}" y1="${y}" x2="${w - pad}" y2="${y}" stroke="#e2e8f0"/>`;
+  }
+  const cellW = (w - pad * 2) / 3;
+  const barW = cellW / 4;
+  SLOTS.forEach((s, i) => {
+    const xBase = pad + cellW * i;
+    METRICS.forEach((m, mi) => {
+      const vals = totals[i][m.key];
+      const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
+      const barH = (h - pad * 2) * (avg / 10);
+      const x = xBase + cellW * 0.15 + barW * mi;
+      const y = h - pad - barH;
+      html += `<rect x="${x}" y="${y}" width="${barW * 0.9}" height="${barH}" fill="${m.color}"><title>${s.label} ${m.label}: ${avg.toFixed(1)}</title></rect>`;
+    });
+    html += `<text x="${xBase + cellW / 2}" y="${h - 8}" font-size="11" fill="#64748b" text-anchor="middle">${s.label}</text>`;
+  });
+  document.getElementById('slotChart').innerHTML = html;
+}
+
+function renderInsights() {
+  const all = loadAll();
+  const totals = {};
+  SLOTS.forEach((s) => { totals[s.key] = { energy: [], focus: [], mood: [] }; });
+  Object.values(all).forEach((dayData) => {
+    SLOTS.forEach((s) => {
+      if (dayData[s.key]) {
+        totals[s.key].energy.push(dayData[s.key].energy);
+        totals[s.key].focus.push(dayData[s.key].focus);
+        totals[s.key].mood.push(dayData[s.key].mood);
+      }
+    });
+  });
+  const ul = document.getElementById('insights');
+  const tips = [];
+  const counts = SLOTS.map((s) => totals[s.key].energy.length);
+  if (counts.every((c) => c < 3)) {
+    ul.innerHTML = '<li class="text-slate-400">記録が少ないため傾向はまだ算出できません（各スロット 3 件以上推奨）</li>';
+    return;
+  }
+  METRICS.forEach((m) => {
+    const avgs = SLOTS.map((s) => {
+      const v = totals[s.key][m.key];
+      return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+    });
+    const valid = avgs.map((v, i) => ({ v, slot: SLOTS[i] })).filter((x) => x.v !== null);
+    if (valid.length < 2) return;
+    const min = valid.reduce((a, b) => (a.v < b.v ? a : b));
+    const max = valid.reduce((a, b) => (a.v > b.v ? a : b));
+    if (max.v - min.v >= 1.5) {
+      tips.push(`${min.slot.label}の${m.label}が低め傾向（平均 ${min.v.toFixed(1)}）。${max.slot.label}は高め（${max.v.toFixed(1)}）`);
+    } else {
+      tips.push(`${m.label}は時間帯による差が小さく安定しています（差 ${(max.v - min.v).toFixed(1)}）`);
+    }
+  });
+  if (tips.length === 0) tips.push('現時点で顕著な傾向は見られません');
+  ul.innerHTML = tips.map((t) => `<li>${t}</li>`).join('');
+}
+
+function refreshCharts() {
+  renderLineChart();
+  renderWeekdayChart();
+  renderSlotChart();
+  renderInsights();
+}
+
+document.getElementById('dateInput').addEventListener('change', (e) => setDate(e.target.value));
+document.getElementById('todayBtn').addEventListener('click', () => setDate(todayStr()));
+document.getElementById('saveBtn').addEventListener('click', () => {
+  document.getElementById('saveMsg').textContent = '保存しました';
+  setTimeout(() => { document.getElementById('saveMsg').textContent = ''; }, 1500);
+  refreshCharts();
+});
+document.getElementById('clearDay').addEventListener('click', () => {
+  if (!confirm(`${currentDate} の記録を削除しますか？`)) return;
+  const all = loadAll();
+  delete all[currentDate];
+  saveAll(all);
+  renderSlots();
+  refreshCharts();
+});
+document.querySelectorAll('.range-btn').forEach((b) => {
+  b.addEventListener('click', () => {
+    currentRange = +b.dataset.range;
+    document.querySelectorAll('.range-btn').forEach((x) => {
+      x.className = 'range-btn px-3 py-1 bg-slate-200 text-slate-700 rounded text-xs';
+    });
+    b.className = 'range-btn px-3 py-1 bg-blue-600 text-white rounded text-xs';
+    renderLineChart();
+  });
+});
+
+setDate(todayStr());
+refreshCharts();
+</script>
+</body>
+</html>
